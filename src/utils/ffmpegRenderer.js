@@ -1,6 +1,7 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { toBlobURL } from '@ffmpeg/util';
-import { getProxyImageUrl } from '../services/api';
+import { getProxyMediaUrl } from '../services/api';
+import { renderCaptionOverlayPng } from './captionCanvas';
 
 const FFMPEG_CORE_BASE_URL =
   'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/esm';
@@ -62,24 +63,39 @@ function decodeBase64ToUint8Array(base64Input) {
   return bytes;
 }
 
-async function fetchImageBytes(scene, index) {
-  const rawImageUrl = scene.imageUrl || scene.image_url || '';
-  if (rawImageUrl) {
-    const proxiedUrl = getProxyImageUrl(rawImageUrl);
+async function fetchMediaBytes(scene, index) {
+  const rawMediaUrl =
+    scene.mediaUrl || scene.media_url || scene.imageUrl || scene.image_url || '';
+
+  if (rawMediaUrl) {
+    const proxiedUrl = getProxyMediaUrl(rawMediaUrl);
     const response = await fetch(proxiedUrl);
     if (!response.ok) {
-      throw new Error(`Failed to fetch image for scene ${index + 1} (${response.status})`);
+      throw new Error(
+        `Failed to fetch media for scene ${index + 1} (${response.status})`
+      );
     }
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
     const buffer = await response.arrayBuffer();
-    return new Uint8Array(buffer);
+    return {
+      bytes: new Uint8Array(buffer),
+      detectedType: contentType.startsWith('video/')
+        ? 'video'
+        : contentType.startsWith('image/')
+          ? 'image'
+          : null,
+    };
   }
 
   const fallbackBase64 = scene.imageBase64 || scene.image_base64;
   if (fallbackBase64) {
-    return decodeBase64ToUint8Array(fallbackBase64);
+    return {
+      bytes: decodeBase64ToUint8Array(fallbackBase64),
+      detectedType: 'image',
+    };
   }
 
-  throw new Error(`Scene ${index + 1} image is missing.`);
+  throw new Error(`Scene ${index + 1} media is missing.`);
 }
 
 async function safeDeleteFile(ffmpeg, filename) {
@@ -90,15 +106,31 @@ async function safeDeleteFile(ffmpeg, filename) {
   }
 }
 
+function getKenBurnsFilter(sceneIndex) {
+  if (sceneIndex % 2 === 0) {
+    return "scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,zoompan=z='min(zoom+0.0015,1.25)':d=300:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=720x1280:fps=25";
+  }
+  return "scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,zoompan=z='max(1.25-0.0015*on,1.0)':d=300:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=720x1280:fps=25";
+}
+
 /**
- * Stitches scenes ([{ imageUrl, audioBase64 }]) into a 720x1280 portrait MP4
- * entirely in the browser using FFmpeg.wasm.
+ * Stitches scenes ([{ mediaType, mediaUrl, audioBase64, caption }]) into a 720x1280
+ * portrait MP4 entirely in the browser using FFmpeg.wasm, with optional Devanagari-safe
+ * PNG caption overlays rendered via HTML5 Canvas.
  *
- * @param {Array} scenes
- * @param {(percent: number) => void} onProgress
+ * @param {object} options
+ * @param {Array} options.scenes
+ * @param {'en' | 'hi' | 'mr'} [options.language='en']
+ * @param {boolean} [options.showCaptions=true]
+ * @param {(percent: number) => void} [options.onProgress]
  * @returns {Promise<{ blob: Blob, url: string }>}
  */
-export async function renderScenesToMp4(scenes, onProgress) {
+export async function renderVideoWithFFmpeg({
+  scenes,
+  language = 'en',
+  showCaptions = true,
+  onProgress,
+}) {
   if (!Array.isArray(scenes) || scenes.length === 0) {
     throw new Error('No scenes provided to render.');
   }
@@ -119,9 +151,7 @@ export async function renderScenesToMp4(scenes, onProgress) {
   let currentSceneIndex = 0;
 
   const handleProgress = ({ progress }) => {
-    // FFmpeg emits progress in [0, 1] per exec call (occasionally slightly > 1).
     const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
-    // Allocate 6%..90% across scene encoding, 90%..98% for concat.
     if (currentSceneIndex < totalScenes) {
       const slice = 84 / totalScenes;
       const pct = 6 + currentSceneIndex * slice + clamped * slice;
@@ -138,51 +168,174 @@ export async function renderScenesToMp4(scenes, onProgress) {
     for (let i = 0; i < totalScenes; i += 1) {
       currentSceneIndex = i;
       const scene = scenes[i];
-      const imageFile = `scene_${i}.jpg`;
       const audioFile = `scene_${i}.mp3`;
-      const clipFile = `scene_${i}.mp4`;
+      const clipFile = `clip_${i}.mp4`;
+      const captionText = typeof scene.caption === 'string' ? scene.caption.trim() : '';
+      const hasCaption = Boolean(showCaptions && captionText);
+      const captionFile = `caption_${i}.png`;
 
-      const [imageBytes, audioBytes] = await Promise.all([
-        fetchImageBytes(scene, i),
-        Promise.resolve(
-          decodeBase64ToUint8Array(
-            scene.audioBase64 || scene.audio_base64 || scene.audio
-          )
-        ),
-      ]);
+      const [{ bytes: mediaBytes, detectedType }, audioBytes, captionBytes] =
+        await Promise.all([
+          fetchMediaBytes(scene, i),
+          Promise.resolve(
+            decodeBase64ToUint8Array(
+              scene.audioBase64 || scene.audio_base64 || scene.audio
+            )
+          ),
+          hasCaption
+            ? renderCaptionOverlayPng(captionText, language)
+            : Promise.resolve(null),
+        ]);
 
-      await ffmpeg.writeFile(imageFile, imageBytes);
+      const declaredType = scene.mediaType || scene.media_type;
+      const mediaType =
+        detectedType ||
+        (declaredType === 'video' || declaredType === 'image'
+          ? declaredType
+          : scene.imageUrl || scene.image_url
+            ? 'image'
+            : 'video');
+
       await ffmpeg.writeFile(audioFile, audioBytes);
-      tempFiles.push(imageFile, audioFile, clipFile);
+      tempFiles.push(audioFile, clipFile);
 
-      await ffmpeg.exec([
-        '-loop',
-        '1',
-        '-i',
-        imageFile,
-        '-i',
-        audioFile,
-        '-c:v',
-        'libx264',
-        '-tune',
-        'stillimage',
-        '-preset',
-        'ultrafast',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-pix_fmt',
-        'yuv420p',
-        '-shortest',
-        '-vf',
-        'scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2',
-        clipFile,
-      ]);
+      if (hasCaption && captionBytes) {
+        await ffmpeg.writeFile(captionFile, captionBytes);
+        tempFiles.push(captionFile);
+      }
 
-      // Free input bytes immediately after encoding this clip
-      await safeDeleteFile(ffmpeg, imageFile);
+      if (mediaType === 'video') {
+        const videoFile = `scene_${i}.mp4`;
+        await ffmpeg.writeFile(videoFile, mediaBytes);
+        tempFiles.push(videoFile);
+
+        if (hasCaption && captionBytes) {
+          await ffmpeg.exec([
+            '-stream_loop',
+            '-1',
+            '-i',
+            videoFile,
+            '-i',
+            audioFile,
+            '-i',
+            captionFile,
+            '-filter_complex',
+            '[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1[bg];[bg][2:v]overlay=0:0[v]',
+            '-map',
+            '[v]',
+            '-map',
+            '1:a:0',
+            '-r',
+            '25',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-pix_fmt',
+            'yuv420p',
+            '-shortest',
+            clipFile,
+          ]);
+        } else {
+          await ffmpeg.exec([
+            '-stream_loop',
+            '-1',
+            '-i',
+            videoFile,
+            '-i',
+            audioFile,
+            '-map',
+            '0:v:0',
+            '-map',
+            '1:a:0',
+            '-vf',
+            'scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1',
+            '-r',
+            '25',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-pix_fmt',
+            'yuv420p',
+            '-shortest',
+            clipFile,
+          ]);
+        }
+
+        await safeDeleteFile(ffmpeg, videoFile);
+      } else {
+        const imageFile = `scene_${i}.jpg`;
+        await ffmpeg.writeFile(imageFile, mediaBytes);
+        tempFiles.push(imageFile);
+
+        const kenBurnsFilter = getKenBurnsFilter(i);
+
+        if (hasCaption && captionBytes) {
+          await ffmpeg.exec([
+            '-i',
+            imageFile,
+            '-i',
+            audioFile,
+            '-i',
+            captionFile,
+            '-filter_complex',
+            `[0:v]${kenBurnsFilter}[bg];[bg][2:v]overlay=0:0[v]`,
+            '-map',
+            '[v]',
+            '-map',
+            '1:a:0',
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-pix_fmt',
+            'yuv420p',
+            '-shortest',
+            clipFile,
+          ]);
+        } else {
+          await ffmpeg.exec([
+            '-i',
+            imageFile,
+            '-i',
+            audioFile,
+            '-vf',
+            kenBurnsFilter,
+            '-c:v',
+            'libx264',
+            '-preset',
+            'ultrafast',
+            '-c:a',
+            'aac',
+            '-b:a',
+            '128k',
+            '-pix_fmt',
+            'yuv420p',
+            '-shortest',
+            clipFile,
+          ]);
+        }
+
+        await safeDeleteFile(ffmpeg, imageFile);
+      }
+
       await safeDeleteFile(ffmpeg, audioFile);
+      if (hasCaption) {
+        await safeDeleteFile(ffmpeg, captionFile);
+      }
 
       clipFiles.push(clipFile);
       reportProgress(6 + ((i + 1) / totalScenes) * 84);
@@ -190,8 +343,8 @@ export async function renderScenesToMp4(scenes, onProgress) {
 
     currentSceneIndex = totalScenes;
     const concatManifest = clipFiles.map((file) => `file '${file}'`).join('\n');
-    await ffmpeg.writeFile('concat.txt', new TextEncoder().encode(concatManifest));
-    tempFiles.push('concat.txt', 'final.mp4');
+    await ffmpeg.writeFile('list.txt', new TextEncoder().encode(concatManifest));
+    tempFiles.push('list.txt', 'final.mp4');
 
     await ffmpeg.exec([
       '-f',
@@ -199,7 +352,7 @@ export async function renderScenesToMp4(scenes, onProgress) {
       '-safe',
       '0',
       '-i',
-      'concat.txt',
+      'list.txt',
       '-c',
       'copy',
       '-movflags',
@@ -218,4 +371,11 @@ export async function renderScenesToMp4(scenes, onProgress) {
     ffmpeg.off('progress', handleProgress);
     await Promise.all(tempFiles.map((file) => safeDeleteFile(ffmpeg, file)));
   }
+}
+
+/**
+ * Backwards-compatible wrapper for renderVideoWithFFmpeg.
+ */
+export async function renderScenesToMp4(scenes, onProgress) {
+  return renderVideoWithFFmpeg({ scenes, onProgress });
 }

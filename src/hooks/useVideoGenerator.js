@@ -7,7 +7,7 @@ import {
   normalizeVideoRecord,
   uploadRenderedVideo,
 } from '../services/api';
-import { renderScenesToMp4 } from '../utils/ffmpegRenderer';
+import { renderVideoWithFFmpeg } from '../utils/ffmpegRenderer';
 
 function createEntryId() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -124,9 +124,16 @@ export function useVideoGenerator() {
   );
 
   const generateVideo = useCallback(
-    async (rawPrompt, rawLanguage) => {
+    async (
+      rawPrompt,
+      rawLanguage,
+      rawVisualMode = 'stock',
+      rawShowCaptions = true
+    ) => {
       const prompt = String(rawPrompt || '').trim();
       const language = normalizeLanguageCode(rawLanguage);
+      const visualMode = rawVisualMode === 'ai' ? 'ai' : 'stock';
+      const showCaptions = Boolean(rawShowCaptions);
 
       if (!prompt || isGenerating) return;
 
@@ -140,6 +147,8 @@ export function useVideoGenerator() {
           id: entryId,
           prompt,
           language,
+          visualMode,
+          showCaptions,
           status: 'generating',
           step: 1,
           renderProgress: 0,
@@ -156,7 +165,11 @@ export function useVideoGenerator() {
 
       try {
         // Step 1 -> Step 2: Script, voiceover, and visual assets from backend
-        const assets = await generateVideoAssets({ prompt, language });
+        const assets = await generateVideoAssets({
+          prompt,
+          language,
+          visualMode,
+        });
         const backendVideoId = assets?.videoId || assets?.id || assets?._id || '';
         const scenes = Array.isArray(assets?.scenes) ? assets.scenes : [];
         const script = buildScriptText(assets);
@@ -182,9 +195,14 @@ export function useVideoGenerator() {
           renderProgress: 0,
         });
 
-        // Step 3: Client-side FFmpeg.wasm stitching
-        const { blob, url } = await renderScenesToMp4(scenes, (percent) => {
-          updateMessage(entryId, { renderProgress: percent });
+        // Step 3: Client-side FFmpeg.wasm stitching (with optional Devanagari-safe caption overlays)
+        const { blob, url } = await renderVideoWithFFmpeg({
+          scenes,
+          language,
+          showCaptions,
+          onProgress: (percent) => {
+            updateMessage(entryId, { renderProgress: percent });
+          },
         });
 
         blobUrlsRef.current.add(url);

@@ -1,8 +1,22 @@
 import axios from 'axios';
 
-export const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
-).replace(/\/+$/, '');
+function resolveApiBaseUrl(rawUrl) {
+  const cleaned = String(rawUrl || 'http://localhost:5000/api')
+    .trim()
+    .replace(/\/+$/, '');
+
+  try {
+    const parsed = new URL(cleaned);
+    if (!parsed.pathname || parsed.pathname === '/') {
+      return `${cleaned}/api`;
+    }
+    return cleaned;
+  } catch {
+    return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
+  }
+}
+
+export const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -36,17 +50,20 @@ export function normalizeLanguageCode(lang) {
   return 'en';
 }
 
-export function getProxyImageUrl(imageUrl) {
-  if (!imageUrl) return '';
+export function getProxyMediaUrl(mediaUrl) {
+  if (!mediaUrl) return '';
   if (
-    imageUrl.startsWith('data:') ||
-    imageUrl.startsWith('blob:') ||
-    imageUrl.includes('/videos/proxy-image')
+    mediaUrl.startsWith('data:') ||
+    mediaUrl.startsWith('blob:') ||
+    mediaUrl.includes('/videos/proxy-media') ||
+    mediaUrl.includes('/videos/proxy-image')
   ) {
-    return imageUrl;
+    return mediaUrl;
   }
-  return `${API_BASE_URL}/videos/proxy-image?url=${encodeURIComponent(imageUrl)}`;
+  return `${API_BASE_URL}/videos/proxy-media?url=${encodeURIComponent(mediaUrl)}`;
 }
+
+export const getProxyImageUrl = getProxyMediaUrl;
 
 export async function fetchVideos() {
   const { data } = await api.get('/videos');
@@ -60,10 +77,15 @@ export async function fetchVideos() {
   return list.map(normalizeVideoRecord);
 }
 
-export async function generateVideoAssets({ prompt, language }) {
+export async function generateVideoAssets({
+  prompt,
+  language,
+  visualMode = 'stock',
+}) {
   const { data } = await api.post('/videos/generate-assets', {
     prompt,
     language,
+    visualMode,
   });
   return data;
 }

@@ -5,6 +5,7 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  X,
 } from 'lucide-react';
 
 const LANGUAGE_BADGE_STYLES = {
@@ -44,29 +45,29 @@ export default function Sidebar({
       {/* Mobile Drawer Backdrop */}
       {isMobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm transition-opacity md:hidden"
           onClick={onCloseMobile}
           aria-hidden="true"
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex h-full flex-col border-r border-white/10 bg-[#16161a] transition-all duration-300 ease-out md:relative ${
-          isMobileOpen ? 'translate-x-0' : '-translate-x-full'
+        className={`fixed inset-y-0 left-0 z-40 flex h-full flex-col border-r border-white/10 bg-[#111114] transition-all duration-300 ease-out md:relative ${
+          isMobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         } ${
           isDesktopOpen
-            ? 'w-72 md:w-72 md:translate-x-0'
-            : 'w-72 md:w-0 md:translate-x-0 md:overflow-hidden md:border-r-0'
+            ? 'w-[82vw] max-w-72 md:w-72 md:translate-x-0'
+            : 'w-[82vw] max-w-72 md:w-0 md:translate-x-0 md:overflow-hidden md:border-r-0'
         }`}
       >
-        <div className="flex h-full w-72 flex-col">
+        <div className="flex h-full w-full max-w-72 flex-col md:w-72">
           {/* Header & New Video */}
           <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
             <button
               type="button"
               onClick={handleNew}
               disabled={isGenerating}
-              className="flex flex-1 items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex min-h-[44px] flex-1 items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-sm font-medium text-zinc-100 transition hover:bg-white/[0.09] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus className="h-4 w-4 text-zinc-300" />
               <span>New Video</span>
@@ -76,14 +77,25 @@ export default function Sidebar({
               type="button"
               onClick={onToggleDesktop}
               title="Collapse sidebar"
-              className="hidden rounded-xl border border-transparent p-2.5 text-zinc-400 transition hover:border-white/10 hover:bg-white/[0.06] hover:text-zinc-100 md:inline-flex"
+              aria-label="Collapse sidebar"
+              className="hidden h-11 w-11 items-center justify-center rounded-xl border border-transparent text-zinc-400 transition hover:border-white/10 hover:bg-white/[0.06] hover:text-zinc-100 active:scale-[0.98] md:inline-flex"
             >
               <PanelLeftClose className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              title="Close menu"
+              aria-label="Close menu"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-transparent text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-100 active:scale-[0.98] md:hidden"
+            >
+              <X className="h-4 w-4" />
             </button>
           </div>
 
           {/* Section label */}
-          <div className="flex items-center justify-between px-4 pt-3 pb-1.5">
+          <div className="flex items-center justify-between px-4 pt-2 pb-1">
             <span className="text-[11px] font-medium tracking-wider text-zinc-500 uppercase">
               Recent Videos
             </span>
@@ -91,7 +103,8 @@ export default function Sidebar({
               type="button"
               onClick={onRefresh}
               title="Refresh history"
-              className="rounded-md p-1 text-zinc-500 transition hover:bg-white/5 hover:text-zinc-300"
+              aria-label="Refresh history"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-white/5 hover:text-zinc-300 active:scale-[0.95]"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
@@ -146,13 +159,13 @@ export default function Sidebar({
                             handleSelect(video);
                           }
                         }}
-                        className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-sm transition ${
+                        className={`group flex min-h-[44px] cursor-pointer items-center justify-between gap-1.5 rounded-xl pl-2.5 pr-1 py-1 text-sm transition active:scale-[0.98] ${
                           isActive
-                            ? 'bg-white/10 text-white'
+                            ? 'bg-white/10 text-white ring-1 ring-white/10'
                             : 'text-zinc-300 hover:bg-white/[0.05] hover:text-white'
                         }`}
                       >
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
                           <span
                             className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${badgeStyle}`}
                           >
@@ -172,7 +185,7 @@ export default function Sidebar({
                           disabled={isDeleting}
                           title="Delete video"
                           aria-label={`Delete ${video.prompt || 'video'}`}
-                          className={`shrink-0 rounded-lg p-1.5 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400 ${
+                          className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400 active:scale-[0.95] ${
                             isDeleting
                               ? 'opacity-100'
                               : 'opacity-100 md:opacity-0 md:group-hover:opacity-100'
@@ -193,7 +206,7 @@ export default function Sidebar({
           </div>
 
           {/* Footer */}
-          <div className="border-t border-white/10 px-4 py-3 text-[11px] text-zinc-500">
+          <div className="border-t border-white/10 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] text-[11px] text-zinc-500">
             <div className="flex items-center justify-between">
               <span>AI Video Studio</span>
               <span className="text-zinc-400">EN · HI · MR</span>
